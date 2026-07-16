@@ -7,6 +7,14 @@ export const POLL_INTERVAL_MS = 3000;
  */
 export const MAX_POLL_ATTEMPTS = (20 * 60 * 1000) / POLL_INTERVAL_MS;
 
+/**
+ * Consecutive failed status polls tolerated before giving up. A single dropped
+ * request or a redeploy blip shouldn't kill the UI for a job that is still fine,
+ * but nor should we poll a dead server forever. (A 404 is handled separately and
+ * is terminal immediately — that job is gone.)
+ */
+export const MAX_CONSECUTIVE_POLL_FAILURES = 3;
+
 export const ACCEPTED_EXTENSIONS = [".xlsx", ".csv"];
 
 /** Mirrors MAX_UPLOAD_BYTES on the API, so we can reject before the round-trip. */

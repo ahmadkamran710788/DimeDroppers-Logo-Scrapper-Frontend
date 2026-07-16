@@ -20,6 +20,12 @@ interface ApiCallParams {
    * value would pin the UI on "running" forever.
    */
   skipCache?: boolean;
+  /**
+   * Suppress the automatic error toast and let the caller decide what to say.
+   * Required for polling: the same failure recurs on every tick, so the default
+   * toast-per-error turns one dead job into a toast every few seconds.
+   */
+  silent?: boolean;
 }
 
 interface ApiResponse<T = unknown> {
@@ -45,6 +51,7 @@ export default async function apiCall<T = unknown>({
   showSuccessToast = false,
   successMessage,
   skipCache = false,
+  silent = false,
 }: ApiCallParams): Promise<ApiResponse<T>> {
   const isFormData = typeof FormData !== "undefined" && data instanceof FormData;
   const cacheKey = `${method}:${endpoint}:${isFormData ? "form" : JSON.stringify(data || {})}`;
@@ -144,7 +151,7 @@ export default async function apiCall<T = unknown>({
           errorMessage = "Something went wrong. Please try again.";
       }
 
-      toast.error(errorMessage);
+      if (!silent) toast.error(errorMessage);
 
       return {
         success: false,
@@ -155,7 +162,7 @@ export default async function apiCall<T = unknown>({
     }
 
     if (error instanceof Error && error.message === "Network Error") {
-      toast.error("Please check your network and try again.");
+      if (!silent) toast.error("Please check your network and try again.");
       return {
         success: false,
         data: null,
@@ -164,7 +171,7 @@ export default async function apiCall<T = unknown>({
       };
     }
 
-    toast.error("An unexpected error occurred. Please try again.");
+    if (!silent) toast.error("An unexpected error occurred. Please try again.");
     return {
       success: false,
       data: null,

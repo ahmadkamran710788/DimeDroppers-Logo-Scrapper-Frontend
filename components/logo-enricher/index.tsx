@@ -11,7 +11,12 @@ import { validateAndSetErrors } from "@/utils/validation";
 import { Download, ExternalLink, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { MAX_POLL_ATTEMPTS, POLL_INTERVAL_MS, STAGE_LABELS } from "./constants";
+import {
+  MAX_CONSECUTIVE_POLL_FAILURES,
+  MAX_POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  STAGE_LABELS,
+} from "./constants";
 import { uploadSchema } from "./schema";
 
 type JobStatus = "idle" | "running" | "done" | "error";
@@ -108,6 +113,7 @@ function LogoEnricher() {
 
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const attemptsRef = useRef(0);
+  const failuresRef = useRef(0);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -128,13 +134,18 @@ function LogoEnricher() {
   useEffect(() => {
     if (status !== "running" || !jobId) return;
     attemptsRef.current = 0;
+    failuresRef.current = 0;
+
+    const fail = (message: string) => {
+      stopPolling();
+      setStatus("error");
+      toast.error(message);
+    };
 
     const tick = async () => {
       attemptsRef.current += 1;
       if (attemptsRef.current > MAX_POLL_ATTEMPTS) {
-        stopPolling();
-        setStatus("error");
-        toast.error("This is taking longer than expected. Check the server and try again.");
+        fail("This is taking longer than expected. Check the server and try again.");
         return;
       }
 
@@ -142,9 +153,27 @@ function LogoEnricher() {
         endpoint: routes.api.jobStatus(jobId),
         method: "GET",
         skipCache: true, // status changes server-side; a cached value never updates
+        silent: true, // we own the messaging here; see the 404 branch below
       });
-      if (!res.success || !res.data) return;
 
+      if (!res.success || !res.data) {
+        // A 404 is terminal, not a blip: the job is gone from the server and no
+        // amount of polling brings it back. Previously this branch just returned,
+        // so a restarted API left the UI spinning and toasting every few seconds.
+        if (res.status === 404) {
+          fail("This job is no longer on the server — it was probably restarted. Press Start enrichment to run it again.");
+          return;
+        }
+        // Anything else (a dropped request, a redeploy blip) may well recover, so
+        // tolerate a few in a row before giving up on a job that might be fine.
+        failuresRef.current += 1;
+        if (failuresRef.current >= MAX_CONSECUTIVE_POLL_FAILURES) {
+          fail(res.message || "Lost contact with the server. Please try again.");
+        }
+        return;
+      }
+
+      failuresRef.current = 0;
       setProgress(res.data.progress);
 
       if (res.data.status === "done") {
@@ -154,9 +183,7 @@ function LogoEnricher() {
         await loadResults(jobId);
         toast.success("Enrichment complete");
       } else if (res.data.status === "error") {
-        stopPolling();
-        setStatus("error");
-        toast.error(res.data.error || "The job failed");
+        fail(res.data.error || "The job failed");
       }
     };
 
@@ -172,6 +199,11 @@ function LogoEnricher() {
     }
     if (!file) return;
 
+    // Clear the previous id before flipping to "running". The poll effect keys on
+    // [status, jobId] and fires the moment status changes, so a retry after a
+    // failure would otherwise poll the OLD dead job, 404, and terminate the run
+    // we just started. The `!jobId` guard holds polling until the new id lands.
+    setJobId(null);
     setStatus("running");
     setRows([]);
     setCounts(null);
@@ -250,6 +282,15 @@ function LogoEnricher() {
           )}
         </div>
       </section>
+
+      {status === "error" && (
+        <section className="rounded-lg border border-red-200 bg-red-50 px-4 py-3">
+          <p className="text-sm text-red-700">
+            The run stopped. Your file is still selected — press{" "}
+            <span className="font-medium">Start enrichment</span> to try again.
+          </p>
+        </section>
+      )}
 
       {status === "running" && (
         <section className="flex flex-col items-center gap-3 rounded-lg border border-neutral-200 bg-white py-10">
